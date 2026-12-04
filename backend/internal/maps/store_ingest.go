@@ -10,121 +10,23 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"geoduels/internal/storekit"
 	"geoduels/pkg/entityid"
 	db "geoduels/pkg/persistence/sqlc/db"
 )
 
-func (s *PGStore) CreateCustomMap(userID, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error) {
+func (s *PGStore) CreateCustomMap(uploader Uploader, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error) {
 	mapID := entityid.New()
-	return s.ingestCustomMap(userID, mapID, displayName, description, visibility, difficulty, thumbnailKey, thumbnailVariant, source, true)
+	return s.ingestCustomMap(uploader, mapID, displayName, description, visibility, difficulty, thumbnailKey, thumbnailVariant, source, true)
 }
 
-func (s *PGStore) ImportOfficialMap(adminUserID string, input OfficialMapImportInput, source io.Reader) (Map, error) {
-	mapKey := strings.TrimSpace(input.MapKey)
-	displayName := strings.TrimSpace(input.DisplayName)
-	if mapKey == "" {
-		return Map{}, errors.New("map key required")
-	}
-	if displayName == "" || len(displayName) > maxMapDisplayNameRunes {
-		return Map{}, errors.New("map name must be 1 to 80 characters")
-	}
-	if len(input.Description) > maxMapDescriptionRunes {
-		return Map{}, errors.New("description must be at most 500 characters")
-	}
-	visibility := normalizeMapVisibility(input.Visibility)
-	difficulty := normalizeMapDifficulty(input.Difficulty)
-	thumbnailVariant := normalizeThumbnailVariant(input.ThumbnailVariant)
-	thumbnailKey := normalizeThumbnailKey(input.ThumbnailKey, thumbnailVariant)
-	regionType := strings.ToLower(strings.TrimSpace(input.OfficialRegionType))
-	regionCode := strings.ToUpper(strings.TrimSpace(input.OfficialRegionCode))
-	if regionType == "" && regionCode != "" {
-		regionType = "country"
-	}
-	if regionType != "" && regionType != "country" && regionType != "continent" {
-		return Map{}, errors.New("unsupported official region type")
-	}
-	if len(regionCode) > maxOfficialRegionCodeRunes {
-		return Map{}, errors.New("official region code must be at most 32 characters")
-	}
-
-	parsed, digest, rejected, err := decodeMapRows(source, absoluteMaxMapLocations)
-	if err != nil {
-		return Map{}, err
-	}
-	if len(parsed) < minMapLocations {
-		return Map{}, fmt.Errorf("map requires at least %d valid locations", minMapLocations)
-	}
-	digestBytes, err := hex.DecodeString(digest)
-	if err != nil {
-		return Map{}, err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Map{}, err
-	}
-	defer tx.Rollback(ctx)
-
-	mapID := entityid.Derive("map", mapKey)
-	mapUUID, err := storekit.ProfileUUID(mapID)
-	if err != nil {
-		return Map{}, err
-	}
-	q := db.New(tx)
-	if err := q.UpsertOfficialMap(ctx, db.UpsertOfficialMapParams{
-		MapID: mapUUID, DisplayName: displayName, Description: strings.TrimSpace(input.Description),
-		Visibility: db.GdMapVisibility(visibility), Difficulty: db.GdMapDifficulty(difficulty), ThumbnailVariant: int32(thumbnailVariant),
-		ThumbnailKey: thumbnailKey, ContentHash: digestBytes, RejectedLocationCount: int32(rejected),
-		OfficialBy: strings.TrimSpace(adminUserID), OfficialRegionType: regionType, OfficialRegionCode: regionCode,
-	}); err != nil {
-		return Map{}, err
-	}
-	if err := q.UpsertAlias(ctx, db.UpsertAliasParams{Alias: mapKey, MapID: mapUUID}); err != nil {
-		return Map{}, err
-	}
-	storageID, err := q.StorageID(ctx, mapUUID)
-	if err != nil {
-		return Map{}, err
-	}
-	if err := q.DeleteLocations(ctx, storageID); err != nil {
-		return Map{}, err
-	}
-	if err := insertIngestLocations(ctx, q, storageID, parsed); err != nil {
-		return Map{}, err
-	}
-	if err := q.DeleteCountryStats(ctx, mapUUID); err != nil {
-		return Map{}, err
-	}
-	if err := q.InsertCountryStats(ctx, db.InsertCountryStatsParams{MapID: mapUUID, MapStorageID: storageID}); err != nil {
-		return Map{}, err
-	}
-	if err := q.MarkMapReady(ctx, db.MarkMapReadyParams{MapID: mapUUID, LocationCount: int32(len(parsed)), ContentHash: digestBytes, RejectedLocationCount: int32(rejected)}); err != nil {
-		return Map{}, err
-	}
-	if err := q.UpsertAlias(ctx, db.UpsertAliasParams{Alias: mapKey, MapID: mapUUID}); err != nil {
-		return Map{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Map{}, err
-	}
-	details, ok, err := s.GetMap(adminUserID, mapID)
-	if err != nil || !ok {
-		return Map{}, err
-	}
-	return details.Map, nil
+func (s *PGStore) ReplaceCustomMapLocations(uploader Uploader, mapID string, source io.Reader) (Map, error) {
+	return s.ingestCustomMap(uploader, strings.TrimSpace(mapID), "", "", "", "", "", 0, source, false)
 }
 
-func (s *PGStore) ReplaceCustomMapLocations(userID, mapID string, source io.Reader) (Map, error) {
-	return s.ingestCustomMap(userID, strings.TrimSpace(mapID), "", "", "", "", "", 0, source, false)
-}
-
-func (s *PGStore) ingestCustomMap(userID, mapID, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader, create bool) (Map, error) {
-	userID, mapID = strings.TrimSpace(userID), strings.TrimSpace(mapID)
+func (s *PGStore) ingestCustomMap(uploader Uploader, mapID, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader, create bool) (Map, error) {
+	userID, mapID := uploader.userID, strings.TrimSpace(mapID)
 	if userID == "" || mapID == "" {
 		return Map{}, errors.New("user and map required")
 	}
@@ -141,11 +43,15 @@ func (s *PGStore) ingestCustomMap(userID, mapID, displayName, description, visib
 		visibility = normalizeMapVisibility(visibility)
 		thumbnailKey = normalizeThumbnailKey(thumbnailKey, thumbnailVariant)
 	}
-	quota, err := s.GetMapUploadQuota(userID)
-	if err != nil {
-		return Map{}, err
+	maxLocations := absoluteMaxMapLocations
+	if uploader.Limited() {
+		quota, err := s.GetMapUploadQuota(userID)
+		if err != nil {
+			return Map{}, err
+		}
+		maxLocations = quota.MaxMapLocations
 	}
-	parsed, digest, rejected, err := decodeMapRows(source, quota.MaxMapLocations)
+	parsed, digest, rejected, err := decodeMapRows(source, maxLocations)
 	if err != nil {
 		return Map{}, err
 	}
@@ -161,12 +67,13 @@ func (s *PGStore) ingestCustomMap(userID, mapID, displayName, description, visib
 	}
 	defer tx.Rollback(ctx)
 	q := db.New(tx)
-	trustQ := db.New(tx)
-	if err := trustQ.LockMapUpload(ctx, "map-upload:"+userID); err != nil {
-		return Map{}, err
-	}
-	if err := enforceMapUploadQuota(ctx, tx, userID, mapID, len(parsed), create); err != nil {
-		return Map{}, err
+	if uploader.Limited() {
+		if err := q.LockMapUpload(ctx, "map-upload:"+userID); err != nil {
+			return Map{}, err
+		}
+		if err := enforceMapUploadQuota(ctx, tx, userID, mapID, len(parsed), create); err != nil {
+			return Map{}, err
+		}
 	}
 	userUUID, err := storekit.ProfileUUID(userID)
 	if err != nil {
@@ -188,10 +95,9 @@ func (s *PGStore) ingestCustomMap(userID, mapID, displayName, description, visib
 			if parseErr != nil {
 				return Map{}, parseErr
 			}
-			var ownerUUID pgtype.UUID
-			ownerUUID, err = q.LockMapOwner(ctx, mapUUID)
-			owner := storekit.UUIDVal(ownerUUID)
-			if err == nil && owner != userID {
+			var writer db.LockMapWriterRow
+			writer, err = q.LockMapWriter(ctx, mapUUID)
+			if err == nil && !uploader.mayWrite(storekit.UUIDVal(writer.OwnerUserID), writer.Official) {
 				err = errors.New("map is not owned by this account")
 			}
 		}

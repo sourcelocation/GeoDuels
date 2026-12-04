@@ -26,37 +26,63 @@ func readGameplaySettingsTx(ctx context.Context, q db.DBTX) (GameplaySettings, e
 	return decodeGameplayMapSettings(string(raw)), nil
 }
 
-func (s *PGStore) SetMapOfficial(adminUserID, mapID string, official bool) (Map, error) {
+// MarkMapOfficial makes a ready map official. A region names the country or
+// continent it stands for; the zero region keeps the one it has.
+func (s *PGStore) MarkMapOfficial(adminUserID, mapID string, region OfficialRegion) (Map, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	mapID = strings.TrimSpace(mapID)
-	if mapID == "" {
-		return Map{}, errors.New("map required")
-	}
-	canonicalID, _, err := resolveMapIdentity(ctx, s.pool, mapID)
+	target, err := resolveOfficialTarget(ctx, s.pool, adminUserID, mapID)
 	if err != nil {
 		return Map{}, err
 	}
-	mapID = canonicalID
-	var affected int64
-	mapUUID := pgtype.UUID{}
-	if err := mapUUID.Scan(mapID); err != nil {
+	if err := s.ensureReadyMap(ctx, target.mapID, minMapLocations); err != nil {
 		return Map{}, err
 	}
-	adminUUID := pgtype.UUID{}
-	if strings.TrimSpace(adminUserID) != "" {
-		if err := adminUUID.Scan(strings.TrimSpace(adminUserID)); err != nil {
-			return Map{}, err
+	affected, err := s.q().SetMapOfficial(ctx, db.SetMapOfficialParams{MapID: target.mapUUID, OfficialBy: target.adminUUID, RegionType: region.kind, RegionCode: region.code})
+	return s.officialMap(adminUserID, target.mapID, affected, err)
+}
+
+func (s *PGStore) ClearMapOfficial(adminUserID, mapID string) (Map, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	target, err := resolveOfficialTarget(ctx, s.pool, adminUserID, mapID)
+	if err != nil {
+		return Map{}, err
+	}
+	affected, err := s.q().ClearMapOfficial(ctx, target.mapUUID)
+	return s.officialMap(adminUserID, target.mapID, affected, err)
+}
+
+// officialTarget is the map whose official status staff change, and who
+// changes it.
+type officialTarget struct {
+	mapID     string
+	mapUUID   pgtype.UUID
+	adminUUID pgtype.UUID
+}
+
+func resolveOfficialTarget(ctx context.Context, conn db.DBTX, adminUserID, mapID string) (officialTarget, error) {
+	mapID = strings.TrimSpace(mapID)
+	if mapID == "" {
+		return officialTarget{}, errors.New("map required")
+	}
+	canonicalID, _, err := resolveMapIdentity(ctx, conn, mapID)
+	if err != nil {
+		return officialTarget{}, err
+	}
+	target := officialTarget{mapID: canonicalID}
+	if err := target.mapUUID.Scan(canonicalID); err != nil {
+		return officialTarget{}, err
+	}
+	if adminUserID = strings.TrimSpace(adminUserID); adminUserID != "" {
+		if err := target.adminUUID.Scan(adminUserID); err != nil {
+			return officialTarget{}, err
 		}
 	}
-	if official {
-		if err := s.ensureReadyMap(ctx, mapID, minMapLocations); err != nil {
-			return Map{}, err
-		}
-		affected, err = s.q().SetMapOfficial(ctx, db.SetMapOfficialParams{MapID: mapUUID, OfficialBy: adminUUID})
-	} else {
-		affected, err = s.q().ClearMapOfficial(ctx, mapUUID)
-	}
+	return target, nil
+}
+
+func (s *PGStore) officialMap(adminUserID, mapID string, affected int64, err error) (Map, error) {
 	if err != nil {
 		return Map{}, err
 	}

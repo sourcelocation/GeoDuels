@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,7 +15,6 @@ import (
 
 	"geoduels/internal/audit"
 	"geoduels/internal/curation"
-	"geoduels/internal/maps"
 	"geoduels/internal/moderation"
 	staffctx "geoduels/internal/staff"
 	"geoduels/pkg/maintenance"
@@ -998,74 +996,6 @@ func (a *api) adminSetMapCreatorTier(c echo.Context) error {
 		return staffError(c, err)
 	}
 	return writeJSON(c, newMapUploadQuota(quota))
-}
-
-func (a *api) adminImportOfficialMap(c echo.Context) error {
-	actor, err := a.staffActor(c.Request())
-	if err != nil {
-		return staffError(c, err)
-	}
-	r := c.Request()
-	file, closeFile, err := mapUploadFile(c)
-	if err != nil {
-		return plainTextError(c, http.StatusBadRequest, err.Error())
-	}
-	defer closeFile()
-	input := OfficialMapImportInput{
-		MapKey:             r.FormValue("mapKey"),
-		DisplayName:        r.FormValue("displayName"),
-		Description:        r.FormValue("description"),
-		Visibility:         r.FormValue("visibility"),
-		Difficulty:         r.FormValue("difficulty"),
-		ThumbnailKey:       r.FormValue("thumbnailKey"),
-		ThumbnailVariant:   atoiDefault(r.FormValue("thumbnailVariant"), 1),
-		OfficialRegionType: r.FormValue("officialRegionType"),
-		OfficialRegionCode: r.FormValue("officialRegionCode"),
-	}
-	item, err := a.maps.ImportOfficialMap(actor, input, file)
-	if err != nil {
-		return staffError(c, err)
-	}
-	return writeJSON(c, newCustomMap(item))
-}
-
-func (a *api) adminUploadMap(c echo.Context) error {
-	mapKey := strings.TrimSpace(c.Param("mapKey"))
-	if mapKey != maps.MapKeyMoving && mapKey != maps.MapKeyNMPZ {
-		return plainTextError(c, http.StatusBadRequest, "unsupported map key")
-	}
-	return a.uploadMap(c, mapKey)
-}
-
-func (a *api) uploadMap(c echo.Context, mapKey string) error {
-	actor, err := a.staffActor(c.Request())
-	if err != nil {
-		return staffError(c, err)
-	}
-	r := c.Request()
-	if err := r.ParseMultipartForm(64 << 20); err != nil {
-		return plainTextError(c, http.StatusBadRequest, "invalid multipart form")
-	}
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		return plainTextError(c, http.StatusBadRequest, "file is required")
-	}
-	defer file.Close()
-	dataset, err := readUploadedFile(file, header)
-	if err != nil {
-		return plainTextError(c, http.StatusBadRequest, "failed to read file")
-	}
-	summary, err := a.maps.ReplaceMapLocations(actor, mapKey, mapKey, dataset)
-	if err != nil {
-		return staffError(c, err)
-	}
-	return writeJSON(c, mapImportSummary{
-		MapID: summary.MapID, MapKey: summary.MapKey, LocationCount: summary.LocationCount, DisplayName: summary.DisplayName,
-	})
-}
-
-func readUploadedFile(file multipart.File, _ *multipart.FileHeader) ([]byte, error) {
-	return io.ReadAll(file)
 }
 
 // ---- Map of the Week ----

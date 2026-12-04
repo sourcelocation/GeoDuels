@@ -14,22 +14,19 @@ type Store interface {
 	ListMaps(userID string, opts ListOptions) ([]Map, error)
 	GetMap(userID, mapID string) (Details, bool, error)
 	GetMapUploadQuota(userID string) (UploadQuota, error)
-	CreateCustomMap(userID, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error)
-	ImportOfficialMap(adminUserID string, input OfficialMapImportInput, source io.Reader) (Map, error)
-	ReplaceCustomMapLocations(userID, mapID string, source io.Reader) (Map, error)
+	CreateCustomMap(uploader Uploader, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error)
+	ReplaceCustomMapLocations(uploader Uploader, mapID string, source io.Reader) (Map, error)
 	UpdateCustomMap(userID, mapID string, update MapEdit) (Map, error)
 	PublishCustomMap(userID, mapID string) (Map, error)
 	SetMapFavorite(userID, mapID string, favorite bool) (Map, error)
-	SetMapOfficial(adminUserID, mapID string, official bool) (Map, error)
+	MarkMapOfficial(adminUserID, mapID string, region OfficialRegion) (Map, error)
+	ClearMapOfficial(adminUserID, mapID string) (Map, error)
 	SetGameplayMapRole(adminUserID, mapID, role string) (Map, error)
 	ListMapComments(userID, mapID string) ([]Comment, error)
 	CreateMapComment(userID, mapID string, input NewComment) (Comment, error)
 	DeleteMapComment(userID, mapID, commentID string, moderator bool) error
 	SetMapCommentLike(userID, mapID, commentID string, liked bool) (Comment, error)
 	ArchiveCustomMap(userID, mapID string, allowAnyMap bool) error
-	// ReplaceMapLocations is the administrative revision path for official
-	// map datasets, used by admins and the development bootstrap tool.
-	ReplaceMapLocations(mapKey, displayName string, dataset []byte) (ImportSummary, error)
 	GetGameplayMapSettings() GameplaySettings
 	ResolveGameplayMapID(mode matchkind.Mode, ruleset gameplay.Ruleset, requestedMapID string) (string, error)
 	MapCreatorAdminRepository
@@ -64,22 +61,15 @@ func (s *Service) GetMapUploadQuota(userID string) (UploadQuota, error) {
 // CreateCustomMap validates user-supplied map text before ingesting the
 // dataset, mirroring the transport policy that previously lived in the API
 // handlers.
-func (s *Service) CreateCustomMap(userID, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error) {
+func (s *Service) CreateCustomMap(uploader Uploader, displayName, description, visibility, difficulty, thumbnailKey string, thumbnailVariant int, source io.Reader) (Map, error) {
 	if err := contentfilter.RejectAbusiveText(displayName, description); err != nil {
 		return Map{}, err
 	}
-	return s.store.CreateCustomMap(userID, displayName, description, visibility, difficulty, thumbnailKey, thumbnailVariant, source)
+	return s.store.CreateCustomMap(uploader, displayName, description, visibility, difficulty, thumbnailKey, thumbnailVariant, source)
 }
 
-func (s *Service) ImportOfficialMap(actor pkgstaff.Actor, input OfficialMapImportInput, source io.Reader) (Map, error) {
-	if err := actor.RequireCap(pkgstaff.CapManageMaps); err != nil {
-		return Map{}, err
-	}
-	return s.store.ImportOfficialMap(actor.ID, input, source)
-}
-
-func (s *Service) ReplaceCustomMapLocations(userID, mapID string, source io.Reader) (Map, error) {
-	return s.store.ReplaceCustomMapLocations(userID, mapID, source)
+func (s *Service) ReplaceCustomMapLocations(uploader Uploader, mapID string, source io.Reader) (Map, error) {
+	return s.store.ReplaceCustomMapLocations(uploader, mapID, source)
 }
 
 // UpdateCustomMap validates user-supplied map text before applying the update.
@@ -98,8 +88,12 @@ func (s *Service) SetMapFavorite(userID, mapID string, favorite bool) (Map, erro
 	return s.store.SetMapFavorite(userID, mapID, favorite)
 }
 
-func (s *Service) SetMapOfficial(adminUserID, mapID string, official bool) (Map, error) {
-	return s.store.SetMapOfficial(adminUserID, mapID, official)
+func (s *Service) MarkMapOfficial(adminUserID, mapID string, region OfficialRegion) (Map, error) {
+	return s.store.MarkMapOfficial(adminUserID, mapID, region)
+}
+
+func (s *Service) ClearMapOfficial(adminUserID, mapID string) (Map, error) {
+	return s.store.ClearMapOfficial(adminUserID, mapID)
 }
 
 func (s *Service) SetGameplayMapRole(adminUserID, mapID, role string) (Map, error) {
@@ -128,13 +122,6 @@ func (s *Service) SetMapCommentLike(userID, mapID, commentID string, liked bool)
 
 func (s *Service) ArchiveCustomMap(userID, mapID string, allowAnyMap bool) error {
 	return s.store.ArchiveCustomMap(userID, mapID, allowAnyMap)
-}
-
-func (s *Service) ReplaceMapLocations(actor pkgstaff.Actor, mapKey, displayName string, dataset []byte) (ImportSummary, error) {
-	if err := actor.RequireCap(pkgstaff.CapManageMaps); err != nil {
-		return ImportSummary{}, err
-	}
-	return s.store.ReplaceMapLocations(mapKey, displayName, dataset)
 }
 
 func (s *Service) GetGameplayMapSettings() GameplaySettings {

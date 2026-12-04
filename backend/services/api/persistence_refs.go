@@ -17,7 +17,6 @@ type (
 	ModerationSettings         = content.ModerationSettings
 	DiscordIntegrationSettings = content.DiscordIntegrationSettings
 	MapCreatorAdminRepository  = maps.MapCreatorAdminRepository
-	OfficialMapImportInput     = maps.OfficialMapImportInput
 )
 
 const (

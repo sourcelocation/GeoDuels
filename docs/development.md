@@ -146,3 +146,19 @@ when Air rebuilds it, so saving a new one is enough. `go run ./cmd/migrate statu
 `POSTGRES_URL` set) lists them, and `go run ./cmd/migrate down` rolls back the latest. Postgres is at
 `postgres://geoduels:geoduels@localhost:24003/geoduels?sslmode=disable`. After changing `.env`, run
 `overmind restart`.
+
+## Official maps
+
+Official maps are made with [Vali](https://github.com/slashP/Vali) from the configs in `maps/config`, and
+published by `maps/scripts/publish-official-maps.mjs` through the same API the web client uses, as you. It
+takes a manifest of `{ "file", "region" }` entries (`country:VN`), or `{ "file", "mapId" }` for a map
+without a region such as the World map. A region that already has an official map gets its locations
+replaced in place; one that has none gets a new map, created from your account and marked official.
+Staff who manage maps aren't held to a creator's upload limits.
+
+```bash
+GEODUELS_ACCESS_TOKEN=<your access token> node maps/scripts/publish-official-maps.mjs --manifest out/maps.json
+```
+
+Without `--publish` it only prints what it would do. It stops at the first map that fails, such as when
+the 15-minute access token expires, and a run with the same manifest picks up where the last one stopped.
