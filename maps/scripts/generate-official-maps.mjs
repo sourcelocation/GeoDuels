@@ -9,14 +9,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const configDir = join(repoRoot, "maps", "config");
 const SEEDS_FILE = "informed-seeds-locations.json";
-const LARGE_TARGET = 10_000;
-const SMALL_TARGET = 2_000;
-const LARGE_COUNTRIES = new Set([
-  "AR", "AU", "AT", "BE", "BR", "CA", "CL", "CO", "CZ", "DK", "FI", "FR",
-  "DE", "GB", "GR", "HU", "ID", "IE", "IL", "IT", "JP", "KR", "MX", "MY",
-  "NL", "NO", "NZ", "PE", "PH", "PL", "PT", "RO", "RS", "RU", "SE", "TH",
-  "TR", "UA", "US", "VN", "ZA",
-]);
+// A country map grows with the square root of its coverage, counted as
+// locations at least 1 km apart: a country with little coverage gets a small
+// map sampled closely, and one with a lot a big map sampled sparsely.
+const LOCATIONS_PER_ROOT_COVERAGE = 50;
+const MIN_TARGET = 100;
+const MAX_TARGET = 20_000;
 
 function usage() {
   return `Generate the official maps with Vali: the World map and one map per country.
@@ -35,9 +33,12 @@ Vali reads its data from VALI_DOWNLOAD_FOLDER, as after "vali download".
 
 Every map follows maps/config: three in four locations lie within 2 km of
 dense coverage (each country's "informed" seeds, generated first), the rest
-anywhere. Each run that finished is kept, so running again generates only
-what is missing, such as countries downloaded since. <out>/official-maps.json
-lists the maps for maps/scripts/publish-official-maps.mjs.
+anywhere. A country map's size follows its coverage: ${LOCATIONS_PER_ROOT_COVERAGE} locations per
+square root of its locations 1 km apart, from ${MIN_TARGET} to ${MAX_TARGET}.
+
+Each run that finished is kept, so running again generates only what is
+missing, such as countries downloaded since. <out>/official-maps.json lists
+the maps for maps/scripts/publish-official-maps.mjs.
 `;
 }
 
@@ -66,16 +67,18 @@ export function parseArgs(argv) {
   return options;
 }
 
-export function targetFor(country) {
-  return LARGE_COUNTRIES.has(country) ? LARGE_TARGET : SMALL_TARGET;
+// targetFor is how many locations a country map with this coverage gets.
+export function targetFor(coverage) {
+  return Math.min(MAX_TARGET, Math.max(MIN_TARGET, Math.round(LOCATIONS_PER_ROOT_COVERAGE * Math.sqrt(coverage))));
 }
 
-// countryConfig is the country template for one country, weighted by its own
-// subdivision weights where there are any and Vali's defaults where not.
-export function countryConfig(template, country, subdivisionWeights) {
+// countryConfig is the country template for one country of this coverage,
+// weighted by its own subdivision weights where there are any and Vali's
+// defaults where not.
+export function countryConfig(template, country, coverage, subdivisionWeights) {
   const config = structuredClone(template);
   config.countryCodes = [country];
-  config.distributionStrategy = { ...config.distributionStrategy, locationCountGoal: targetFor(country) };
+  config.distributionStrategy = { ...config.distributionStrategy, locationCountGoal: targetFor(coverage) };
   if (subdivisionWeights) config.subdivisionDistribution = { [country]: subdivisionWeights };
   return config;
 }
@@ -186,9 +189,10 @@ async function main() {
     process.stdout.write(usage());
     return;
   }
-  const [downloaded, seedsTemplate, worldConfig, countryTemplate, subdivisions, continentThumbnails, catalog] = await Promise.all([
+  const [downloaded, seedsTemplate, coverageTemplate, worldConfig, countryTemplate, subdivisions, continentThumbnails, catalog] = await Promise.all([
     downloadedCountries(),
     readJson(join(configDir, "informed-seeds.json")),
+    readJson(join(configDir, "coverage.json")),
     readJson(join(configDir, "world.json")),
     readJson(join(configDir, "country.json")),
     readJson(join(configDir, "country-subdivisions.json")),
@@ -220,10 +224,12 @@ async function main() {
   }
   for (const country of countries) {
     if (!seeds.has(country)) continue;
+    const coverage = await attempt({ name: `coverage-${country.toLowerCase()}`, config: { ...coverageTemplate, countryCodes: [country] } });
+    if (!coverage) continue;
     const run = await attempt({
       name: country.toLowerCase(),
       country,
-      config: countryConfig(countryTemplate, country, subdivisions[country]),
+      config: countryConfig(countryTemplate, country, (await readJson(coverage.output)).length, subdivisions[country]),
       seeds: seeds.get(country),
     });
     if (run) done.push(run);

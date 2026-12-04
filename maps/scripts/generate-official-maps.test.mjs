@@ -13,14 +13,21 @@ test("parseArgs needs an output folder and reads a country list", () => {
   assert.equal(options.skipWorld, true);
 });
 
-test("countryConfig narrows the template to one country and its weights", () => {
+test("targetFor grows with the square root of coverage, within bounds", () => {
+  assert.equal(targetFor(1), 100);
+  assert.equal(targetFor(400), 1000);
+  assert.equal(targetFor(17_477), 6610);
+  assert.equal(targetFor(428_611), 20_000);
+});
+
+test("countryConfig narrows the template to one country, its size and its weights", () => {
   const template = readConfig("country.json");
-  const config = countryConfig(template, "VN", { "VN-HN": 3 });
+  const config = countryConfig(template, "VN", 40_000, { "VN-HN": 3 });
   assert.deepEqual(config.countryCodes, ["VN"]);
-  assert.equal(config.distributionStrategy.locationCountGoal, targetFor("VN"));
+  assert.equal(config.distributionStrategy.locationCountGoal, 10_000);
   assert.deepEqual(config.subdivisionDistribution, { VN: { "VN-HN": 3 } });
   assert.deepEqual(template.countryCodes, ["*"], "the template is left as it was");
-  assert.equal(countryConfig(template, "BM", undefined).subdivisionDistribution, undefined);
+  assert.equal(countryConfig(template, "BM", 50, undefined).subdivisionDistribution, undefined);
 });
 
 test("every map keeps three in four locations near dense coverage", () => {
