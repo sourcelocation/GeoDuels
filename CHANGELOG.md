@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.0](https://github.com/sourcelocation/GeoDuels/compare/v2.4.1...v2.5.0) (2026-12-04)
+
+
+### Features
+
+* staff publish official maps through the map API ([#71](https://github.com/sourcelocation/GeoDuels/issues/71)) ([11d2231](https://github.com/sourcelocation/GeoDuels/commit/11d2231e56a612e152ffe280d3c11470ef9d4c91))
+
 ## [2.4.1](https://github.com/sourcelocation/GeoDuels/compare/v2.4.0...v2.4.1) (2026-11-26)
 
 
