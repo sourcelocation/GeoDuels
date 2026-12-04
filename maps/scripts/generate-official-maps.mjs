@@ -15,6 +15,8 @@ const SEEDS_FILE = "informed-seeds-locations.json";
 const LOCATIONS_PER_ROOT_COVERAGE = 50;
 const MIN_TARGET = 100;
 const MAX_TARGET = 20_000;
+// A map needs at least this many locations; the API refuses fewer.
+const MIN_MAP_LOCATIONS = 5;
 
 function usage() {
   return `Generate the official maps with Vali: the World map and one map per country.
@@ -222,6 +224,7 @@ async function main() {
     const run = await attempt({ name: `seeds-${country.toLowerCase()}`, config: { ...seedsTemplate, countryCodes: [country] } });
     if (run) seeds.set(country, run.output);
   }
+  const tooSmall = [];
   for (const country of countries) {
     if (!seeds.has(country)) continue;
     const coverage = await attempt({ name: `coverage-${country.toLowerCase()}`, config: { ...coverageTemplate, countryCodes: [country] } });
@@ -232,7 +235,10 @@ async function main() {
       config: countryConfig(countryTemplate, country, (await readJson(coverage.output)).length, subdivisions[country]),
       seeds: seeds.get(country),
     });
-    if (run) done.push(run);
+    if (!run) continue;
+    const found = (await readJson(run.output)).length;
+    if (found < MIN_MAP_LOCATIONS) tooSmall.push(`${country} (${found})`);
+    else done.push(run);
   }
   if (worldCountries.length && worldCountries.every((country) => seeds.has(country))) {
     const worldSeeds = join(options.out, "world-seeds.json");
@@ -243,6 +249,7 @@ async function main() {
   const manifestPath = join(options.out, "official-maps.json");
   await writeFile(manifestPath, `${JSON.stringify(manifestFor(done, catalog, continentThumbnails, options.worldMapId), null, 2)}\n`, "utf8");
   console.log(`${done.length} maps ready; manifest: ${manifestPath}`);
+  if (tooSmall.length) console.log(`Too little coverage for a map, so left out: ${tooSmall.join(", ")}`);
   if (!options.skipWorld && !options.worldMapId) console.log("The World map is left out of the manifest: pass --world-map-id to publish it.");
   if (stopping) throw new Error("Stopped. Run again to generate the rest.");
   if (failed.length) throw new Error(`${failed.length} maps failed: ${failed.join(", ")}. Run again to retry them.`);
