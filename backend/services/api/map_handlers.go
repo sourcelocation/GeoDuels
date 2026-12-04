@@ -78,6 +78,34 @@ func (a *api) mapUser(c echo.Context, registeredRequired bool) (string, bool) {
 	return claims.Sub, true
 }
 
+// mapUploader is who a map upload comes from: staff who manage maps, or a
+// registered creator held to the upload rate limit. It answers the request
+// itself when the upload may not go ahead.
+func (a *api) mapUploader(c echo.Context) (maps.Uploader, bool) {
+	userID, ok := a.mapUser(c, true)
+	if !ok {
+		return maps.Uploader{}, false
+	}
+	if actor, err := a.staffActor(c.Request()); err == nil {
+		if uploader, err := maps.StaffUploader(actor); err == nil {
+			return uploader, true
+		}
+	}
+	allowed, retryAfter, err := a.allowMapUploadAttempt(userID)
+	if err != nil {
+		_ = plainTextError(c, http.StatusServiceUnavailable, "map uploads temporarily unavailable")
+		return maps.Uploader{}, false
+	}
+	if !allowed {
+		if retryAfter > 0 {
+			c.Response().Header().Set("Retry-After", fmt.Sprintf("%d", max(1, int(retryAfter.Seconds()))))
+		}
+		_ = plainTextError(c, http.StatusTooManyRequests, "map upload rate limit exceeded")
+		return maps.Uploader{}, false
+	}
+	return maps.CreatorUploader(userID), true
+}
+
 func (a *api) optionalMapUser(r *http.Request) string {
 	claims, err := a.authenticatedClaims(r)
 	if err != nil {
@@ -258,14 +286,6 @@ func newMapUploadQuota(q maps.UploadQuota) mapUploadQuota {
 	}
 }
 
-// mapImportSummary is an official map's dataset after staff replaced it.
-type mapImportSummary struct {
-	MapID         string `json:"mapId"`
-	MapKey        string `json:"mapKey"`
-	LocationCount int    `json:"locationCount"`
-	DisplayName   string `json:"displayName"`
-}
-
 func (a *api) listMaps(c echo.Context) error {
 	r := c.Request()
 	userID := a.optionalMapUser(r)
@@ -311,24 +331,16 @@ func (a *api) getMap(c echo.Context) error {
 
 func (a *api) createMap(c echo.Context) error {
 	r := c.Request()
-	userID, ok := a.mapUser(c, true)
+	uploader, ok := a.mapUploader(c)
 	if !ok {
 		return nil
-	}
-	if allowed, retryAfter, err := a.allowMapUploadAttempt(userID); err != nil {
-		return plainTextError(c, http.StatusServiceUnavailable, "map uploads temporarily unavailable")
-	} else if !allowed {
-		if retryAfter > 0 {
-			c.Response().Header().Set("Retry-After", fmt.Sprintf("%d", max(1, int(retryAfter.Seconds()))))
-		}
-		return plainTextError(c, http.StatusTooManyRequests, "map upload rate limit exceeded")
 	}
 	file, closeFile, err := mapUploadFile(c)
 	if err != nil {
 		return plainTextError(c, http.StatusBadRequest, err.Error())
 	}
 	defer closeFile()
-	item, err := a.maps.CreateCustomMap(userID, r.FormValue("displayName"), r.FormValue("description"), r.FormValue("visibility"), r.FormValue("difficulty"), r.FormValue("thumbnailKey"), atoiDefault(r.FormValue("thumbnailVariant"), 1), file)
+	item, err := a.maps.CreateCustomMap(uploader, r.FormValue("displayName"), r.FormValue("description"), r.FormValue("visibility"), r.FormValue("difficulty"), r.FormValue("thumbnailKey"), atoiDefault(r.FormValue("thumbnailVariant"), 1), file)
 	if err != nil {
 		return plainTextError(c, http.StatusBadRequest, err.Error())
 	}
@@ -338,24 +350,16 @@ func (a *api) createMap(c echo.Context) error {
 }
 
 func (a *api) replaceMapLocations(c echo.Context) error {
-	userID, ok := a.mapUser(c, true)
+	uploader, ok := a.mapUploader(c)
 	if !ok {
 		return nil
-	}
-	if allowed, retryAfter, err := a.allowMapUploadAttempt(userID); err != nil {
-		return plainTextError(c, http.StatusServiceUnavailable, "map uploads temporarily unavailable")
-	} else if !allowed {
-		if retryAfter > 0 {
-			c.Response().Header().Set("Retry-After", fmt.Sprintf("%d", max(1, int(retryAfter.Seconds()))))
-		}
-		return plainTextError(c, http.StatusTooManyRequests, "map upload rate limit exceeded")
 	}
 	file, closeFile, err := mapUploadFile(c)
 	if err != nil {
 		return plainTextError(c, http.StatusBadRequest, err.Error())
 	}
 	defer closeFile()
-	item, err := a.maps.ReplaceCustomMapLocations(userID, resolveCompactEntityID(c.Param("id")), file)
+	item, err := a.maps.ReplaceCustomMapLocations(uploader, resolveCompactEntityID(c.Param("id")), file)
 	if errors.Is(err, ErrNoRows) {
 		return plainTextError(c, http.StatusNotFound, "404 page not found")
 	}
@@ -427,7 +431,17 @@ func (a *api) setMapOfficial(c echo.Context) error {
 	if err != nil {
 		return staffError(c, err)
 	}
-	item, err := a.maps.SetMapOfficial(actor.ID, resolveCompactEntityID(c.Param("id")), true)
+	var input struct {
+		Region string `json:"region"`
+	}
+	if err := json.NewDecoder(io.LimitReader(c.Request().Body, 1<<10)).Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+		return plainTextError(c, http.StatusBadRequest, "invalid payload")
+	}
+	region, err := maps.ParseOfficialRegion(input.Region)
+	if err != nil {
+		return plainTextError(c, http.StatusBadRequest, err.Error())
+	}
+	item, err := a.maps.MarkMapOfficial(actor.ID, resolveCompactEntityID(c.Param("id")), region)
 	if errors.Is(err, ErrNoRows) {
 		return plainTextError(c, http.StatusNotFound, "404 page not found")
 	}
@@ -442,7 +456,7 @@ func (a *api) unsetMapOfficial(c echo.Context) error {
 	if err != nil {
 		return staffError(c, err)
 	}
-	item, err := a.maps.SetMapOfficial(actor.ID, resolveCompactEntityID(c.Param("id")), false)
+	item, err := a.maps.ClearMapOfficial(actor.ID, resolveCompactEntityID(c.Param("id")))
 	if errors.Is(err, ErrNoRows) {
 		return plainTextError(c, http.StatusNotFound, "404 page not found")
 	}

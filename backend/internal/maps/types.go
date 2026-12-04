@@ -140,17 +140,3 @@ type GameplaySettings struct {
 	NoMoveMapID string `json:"noMoveMapId"`
 	NMPZMapID   string `json:"nmpzMapId"`
 }
-
-// OfficialMapImportInput describes an administrator-driven import of an
-// official map keyed by its canonical map key.
-type OfficialMapImportInput struct {
-	MapKey             string
-	DisplayName        string
-	Description        string
-	Visibility         string
-	Difficulty         string
-	ThumbnailKey       string
-	ThumbnailVariant   int
-	OfficialRegionType string
-	OfficialRegionCode string
-}

@@ -499,24 +499,3 @@ export async function requestAdminUpdateChangelogPost(
   }
   return resp.json() as Promise<ChangelogPost>;
 }
-
-export async function requestAdminUploadCurrentMap(
-  accessToken: string,
-  file: File,
-  mapKey = "a-source-world",
-) {
-  const body = new FormData();
-  body.append("file", file);
-  const resp = await apiFetch(
-    `/api/staff/maps/${encodeURIComponent(mapKey)}/upload`,
-    {
-      method: "POST",
-      headers: { Authorization: `Bearer ${accessToken}` },
-      body,
-    },
-  );
-  if (!resp.ok) {
-    throw new Error(await readError(resp, "Failed to upload map"));
-  }
-  return resp.json();
-}

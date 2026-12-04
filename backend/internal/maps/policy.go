@@ -22,7 +22,19 @@ const (
 	maxMapDescriptionRunes = 500
 	// maxOfficialRegionCodeRunes bounds an official region code.
 	maxOfficialRegionCodeRunes = 32
+	// maxListedMaps caps a list of maps. The official list shows every
+	// official map, so it has a cap of its own well above their count.
+	maxListedMaps         = 72
+	maxListedOfficialMaps = 1000
 )
+
+// listedMapLimit is how many maps a list in this scope shows.
+func listedMapLimit(scope string) int32 {
+	if scope == "official" {
+		return maxListedOfficialMaps
+	}
+	return maxListedMaps
+}
 
 // Creator trust tiers. The tier decides quotas and promotion thresholds
 // below; values are persisted in gd_users.map_creator_tier.

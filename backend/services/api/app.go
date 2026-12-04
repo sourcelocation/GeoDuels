@@ -384,8 +384,6 @@ func routes(a *api) *echo.Echo {
 	staff.GET("/changelog", a.adminGetChangelog)
 	staff.POST("/changelog", a.adminCreateChangelogPost)
 	staff.PUT("/changelog/:id", a.adminUpdateChangelogPost)
-	staff.POST("/maps/official/import", a.adminImportOfficialMap)
-	staff.POST("/maps/:mapKey/upload", a.adminUploadMap)
 	staff.GET("/motw", a.motwNominations)
 	staff.POST("/motw/maps/:id", a.nominateMOTW)
 	staff.PUT("/motw/nominations/:id/like", a.likeMOTW)

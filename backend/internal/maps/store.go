@@ -128,7 +128,7 @@ func (s *PGStore) ListMaps(userID string, opts ListOptions) ([]Map, error) {
 	scope := normalizeMapScope(opts.Scope)
 	sortMode := normalizeMapSort(opts.Sort)
 	searchPattern := mapSearchPattern(opts.Search)
-	rows, err := s.q().ListMaps(ctx, db.ListMapsParams{ViewerUserID: strings.TrimSpace(userID), Scope: scope, Search: searchPattern, Sort: sortMode})
+	rows, err := s.q().ListMaps(ctx, db.ListMapsParams{ViewerUserID: strings.TrimSpace(userID), Scope: scope, Search: searchPattern, Sort: sortMode, RowLimit: listedMapLimit(scope)})
 	if err != nil {
 		return nil, err
 	}

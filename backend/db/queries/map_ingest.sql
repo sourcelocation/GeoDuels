@@ -35,8 +35,8 @@ select sqlc.arg(map_storage_id), unnest(sqlc.arg(lat_e7)::int[]), unnest(sqlc.ar
 -- name: InsertUploadEvent :exec
 insert into map_upload_events(user_id,map_id,location_count) values($1,$2,$3);
 
--- name: LockMapOwner :one
-select owner_user_id from maps where id=$1 and archived_at is null for update;
+-- name: LockMapWriter :one
+select owner_user_id, (official_at is not null)::boolean as official from maps where id=$1 and archived_at is null for update;
 
 -- name: MarkMapReady :exec
 update maps set status='ready',location_count=sqlc.arg(location_count),content_hash=sqlc.arg(content_hash),rejected_location_count=sqlc.arg(rejected_location_count),updated_at=now() where id=sqlc.arg(map_id);
@@ -52,9 +52,3 @@ select storage_id from maps where id=$1;
 
 -- name: UpdateMapDetails :execrows
 update maps set display_name=sqlc.arg(display_name),description=sqlc.arg(description),visibility=sqlc.arg(visibility),difficulty=sqlc.arg(difficulty),thumbnail_variant=sqlc.arg(thumbnail_variant),thumbnail_key=sqlc.arg(thumbnail_key),updated_at=now() where id=sqlc.arg(map_id) and owner_user_id=sqlc.arg(owner_user_id) and archived_at is null;
-
--- name: UpsertAlias :exec
-insert into map_aliases(alias,map_id) values($1,$2) on conflict(alias) do update set map_id=excluded.map_id;
-
--- name: UpsertOfficialMap :exec
-insert into maps(id,owner_user_id,display_name,description,visibility,status,difficulty,thumbnail_variant,thumbnail_key,location_count,content_hash,rejected_location_count,published_at,official_at,official_by,official_region_type,official_region_code,created_at,updated_at) values(sqlc.arg(map_id),null,sqlc.arg(display_name),sqlc.arg(description),sqlc.arg(visibility),'processing',sqlc.arg(difficulty),sqlc.arg(thumbnail_variant),sqlc.arg(thumbnail_key),0,sqlc.arg(content_hash),sqlc.arg(rejected_location_count),case when sqlc.arg(visibility)='public'::gd_map_visibility then now() else null end,now(),nullif(sqlc.arg(official_by),'')::uuid,sqlc.arg(official_region_type),sqlc.arg(official_region_code),now(),now()) on conflict(id) do update set owner_user_id=null,display_name=excluded.display_name,description=excluded.description,visibility=excluded.visibility,status='processing',difficulty=excluded.difficulty,thumbnail_variant=excluded.thumbnail_variant,thumbnail_key=excluded.thumbnail_key,content_hash=excluded.content_hash,rejected_location_count=excluded.rejected_location_count,published_at=case when excluded.visibility='public' then coalesce(maps.published_at,now()) else null end,official_at=coalesce(maps.official_at,now()),official_by=excluded.official_by,official_region_type=excluded.official_region_type,official_region_code=excluded.official_region_code,archived_at=null,updated_at=now();
