@@ -149,15 +149,26 @@ when Air rebuilds it, so saving a new one is enough. `go run ./cmd/migrate statu
 
 ## Official maps
 
-Official maps are made with [Vali](https://github.com/slashP/Vali) from the configs in `maps/config`, and
-published by `maps/scripts/publish-official-maps.mjs` through the same API the web client uses, as you. It
+Official maps are made with [Vali](https://github.com/slashP/Vali) from the configs in `maps/config`, after the
+style of slashP's An Informed World: three in four locations lie within 2 km of dense coverage (at least
+100 locations within 500 m), and the rest anywhere, weighted by that map's countries and subdivisions. A
+country map grows with the square root of its coverage, from 100 locations up to 20,000.
+`maps/scripts/generate-official-maps.mjs` generates the World map and one map per downloaded country, and
+writes a manifest of them:
+
+```bash
+vali download --country "*"
+node maps/scripts/generate-official-maps.mjs --out out --world-map-id <the World map's id>
+```
+
+`maps/scripts/publish-official-maps.mjs` publishes them through the same API the web client uses, as you. It
 takes a manifest of `{ "file", "region" }` entries (`country:VN`), or `{ "file", "mapId" }` for a map
 without a region such as the World map. A region that already has an official map gets its locations
 replaced in place; one that has none gets a new map, created from your account and marked official.
 Staff who manage maps aren't held to a creator's upload limits.
 
 ```bash
-GEODUELS_ACCESS_TOKEN=<your access token> node maps/scripts/publish-official-maps.mjs --manifest out/maps.json
+GEODUELS_ACCESS_TOKEN=<your access token> node maps/scripts/publish-official-maps.mjs --manifest out/official-maps.json
 ```
 
 Without `--publish` it only prints what it would do. It stops at the first map that fails, such as when

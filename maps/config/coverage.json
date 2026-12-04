@@ -1,0 +1,4 @@
+{
+  "countryCodes": ["*"],
+  "distributionStrategy": { "key": "EvenlyByDistanceWithinCountry", "fixedMinDistance": 1000 }
+}
