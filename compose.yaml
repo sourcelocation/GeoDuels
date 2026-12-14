@@ -94,7 +94,7 @@ services:
   # every connection starts from a full session.
   nats:
     <<: *service
-    image: nats:2.11-alpine
+    image: nats:2.15-alpine
     env_file: []
     ports: ["127.0.0.1:24004:4222"]
 
@@ -128,7 +128,7 @@ services:
   # rest to the web app, as the ingress routes production.
   front:
     <<: *app
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine
     env_file: []
     configs: [{ source: front, target: /etc/caddy/Caddyfile }]
     ports: ["127.0.0.1:24000:8080"]
@@ -154,7 +154,7 @@ services:
   edge:
     <<: *service
     profiles: [tls]
-    image: caddy:2.11.7-alpine
+    image: caddy:2.11.9-alpine
     env_file: []
     command: ["caddy", "reverse-proxy", "--from", "${NEXT_PUBLIC_SITE_URL:-}", "--to", "front:8080"]
     ports: ["80:80", "443:443", "443:443/udp"]
